@@ -80,6 +80,7 @@ html, body {
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;
 }
+#app { height: 100%; display: flex; flex-direction: column; }
 /* 固定区的字体不跟随「字号与字体」：换衬线 / 等宽只作用于正文。页头、面板与
    对话框壳、toast 显式钉回系统字体，壳内的标题、状态行、按钮不再继承 body；
    壳内供阅读的文本（预览正文、审批原因、确认说明）各自显式引回 --font-family。 */
@@ -931,6 +932,20 @@ details.reasoning[open] summary::before { content: '▾ '; }
   align-items: flex-end;
   gap: 8px;
 }
+.c-mode {
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text2);
+  font: 500 12px/1.2 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.c-mode[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .c-attach {
   flex: none;
   position: relative;

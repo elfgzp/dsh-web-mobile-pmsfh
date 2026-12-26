@@ -210,6 +210,13 @@
       pendingSubmitFail: '提交失败，请重试',
       sendFail: '发送失败',
       rpcTimeout: '请求超时，请重试',
+      sendMode: '发送方式',
+      sendModeQueue: '排队',
+      sendModeSteer: '引导',
+      sendModeHint: '排队：等当前回合结束再发；引导：插队打断当前回合',
+      busyEnter: '运行中发送方式',
+      busyEnterQueue: '排队（等本轮结束）',
+      busyEnterSteer: '引导（插队打断）',
       sessionActions: '会话操作',
       archive: '归档此会话',
       archiveTitle: '归档会话？',
@@ -394,6 +401,13 @@
       pendingSubmitFail: 'Submit failed, please retry',
       sendFail: 'Send failed',
       rpcTimeout: 'Request timed out, please retry',
+      sendMode: 'Send mode',
+      sendModeQueue: 'Queue',
+      sendModeSteer: 'Steer',
+      sendModeHint: 'Queue waits for the current turn; Steer interrupts it mid-turn.',
+      busyEnter: 'Send while running',
+      busyEnterQueue: 'Queue (wait for current turn)',
+      busyEnterSteer: 'Steer (interrupt current turn)',
       sessionActions: 'Session actions',
       archive: 'Archive this session',
       archiveTitle: 'Archive session?',
@@ -1374,6 +1388,16 @@
   function saveFontPrefs() {
     try { localStorage.setItem(FONT_KEY, JSON.stringify(state.font)) } catch (e) {}
   }
+  // 运行中发送方式：排队（默认）/ 引导（steer，插队打断当前回合）。
+  // 与官方 busyEnter 设置语义一致，存本机偏好。
+  var BUSY_MODE_KEY = 'dsh-web-mobile-pmsfh:busy-mode'
+  function loadBusyMode() {
+    try { return localStorage.getItem(BUSY_MODE_KEY) === 'steer' ? 'steer' : 'queue' } catch (e) { return 'queue' }
+  }
+  function saveBusyMode(mode) {
+    try { localStorage.setItem(BUSY_MODE_KEY, mode) } catch (e) {}
+  }
+  state.busyMode = loadBusyMode()
   // 只改 CSS 变量，不动 DOM：所有缩放区选择器都是 calc(Npx * var(--font-scale))。
   // 换算基准保持 15px：--font-scale = px / 15，其余阅读内容按比例同步缩放。
   // 字体只写 var(--font-<id>) 引用，字体栈本身不离开 app.css。
@@ -1505,6 +1529,16 @@
     font.appendChild(chev)
     font.addEventListener('click', function () { renderFontSheet(sheet) })
     sheet.appendChild(font)
+    // 运行中发送方式：与官方 busyEnter 一致，排队 / 引导（steer 插队打断）。
+    var busy = el('button', 'sheet-item si-row')
+    busy.setAttribute('type', 'button')
+    busy.appendChild(el('span', 'si-label', T.busyEnter))
+    busy.appendChild(el('span', 'si-value' + (state.busyMode === 'steer' ? ' is-custom' : ''), state.busyMode === 'steer' ? T.busyEnterSteer : T.busyEnterQueue))
+    var busyChev = el('span', 'si-chev', '›')
+    busyChev.setAttribute('aria-hidden', 'true')
+    busy.appendChild(busyChev)
+    busy.addEventListener('click', function () { renderBusyModeSheet(sheet) })
+    sheet.appendChild(busy)
     // 语言：一级入口行 + 二级单选页（与字号与字体同款）；点选后落 localStorage
     // 并重载页面，让启动判定按新语言走一遍（词条表是启动时定死的，原地换不安全）。
     var lang = el('button', 'sheet-item si-row')
@@ -1552,6 +1586,41 @@
       })
     })
     sheet.appendChild(out)
+  }
+  // 运行中发送方式的二级单选页：排队 / 引导，点选即生效并落盘。
+  /** @param {any} sheet */
+  function renderBusyModeSheet(sheet) {
+    sheet.textContent = ''
+    sheet.scrollTop = 0
+    sheet.__sheetBack = function () { renderSettingsSheet(sheet) }
+    retargetSheet(sheet, T.busyEnter)
+    var nav = el('div', 'sheet-nav')
+    var back = el('button', 'sheet-back', '‹ ' + menuLabel())
+    back.setAttribute('type', 'button')
+    back.setAttribute('aria-label', menuLabel())
+    back.addEventListener('click', function () { renderSettingsSheet(sheet) })
+    nav.appendChild(back)
+    nav.appendChild(el('div', 'sheet-nav-title', T.busyEnter))
+    sheet.appendChild(nav)
+    sheet.appendChild(el('div', 'sheet-sec', T.sendModeHint))
+    var opts = [
+      { id: 'queue', label: T.busyEnterQueue },
+      { id: 'steer', label: T.busyEnterSteer },
+    ]
+    for (var i = 0; i < opts.length; i++) {
+      (function (id, label) {
+        var b = el('button', 'sheet-item' + (state.busyMode === id ? ' active' : ''), label)
+        b.setAttribute('type', 'button')
+        b.setAttribute('aria-pressed', state.busyMode === id ? 'true' : 'false')
+        b.addEventListener('click', function () {
+          state.busyMode = id
+          saveBusyMode(id)
+          paintComposer()
+          renderBusyModeSheet(sheet)
+        })
+        sheet.appendChild(b)
+      })(opts[i].id, opts[i].label)
+    }
   }
   // 原地切换子页（设置 ⇄ 字号与字体）：对话框的可访问名称挂在 .sheet 壳上，
   // 跟着内容换；焦点挪回壳上，读屏会重新播报面板名。
@@ -4361,18 +4430,36 @@
     if (!chat || !chat.sendBtn) return
     var hasText = chat.input && chat.input.value.trim().length > 0
     var hasAttach = !!(chat.id && attachList(chat.id).length)
+    var readyToSend = hasText || hasAttach
     if (chat.running) {
-      // 停止钮由字形 ■ 换成 SVG（#34-6）：textContent 赋值顺带清掉旧节点。
-      chat.sendBtn.textContent = ''
-      chat.sendBtn.appendChild(Icons.stopIcon())
-      chat.sendBtn.setAttribute('aria-label', T.stop)
-      chat.sendBtn.disabled = false
-      chat.sendBtn.classList.add('stopping')
+      // 运行中且有草稿时主按钮发送（按 busyMode 选 steer / queue），
+      // 与官方 InputBar 一致；只有空草稿才显示停止钮。
+      if (readyToSend) {
+        var steer = state.busyMode === 'steer'
+        chat.sendBtn.textContent = '↑'
+        chat.sendBtn.setAttribute('aria-label', steer ? T.sendModeSteer : T.sendModeQueue)
+        chat.sendBtn.disabled = false
+        chat.sendBtn.classList.remove('stopping')
+      } else {
+        chat.sendBtn.textContent = ''
+        chat.sendBtn.appendChild(Icons.stopIcon())
+        chat.sendBtn.setAttribute('aria-label', T.stop)
+        chat.sendBtn.disabled = false
+        chat.sendBtn.classList.add('stopping')
+      }
     } else {
       chat.sendBtn.textContent = '↑'
       chat.sendBtn.setAttribute('aria-label', T.send)
       chat.sendBtn.disabled = !hasText && !hasAttach
       chat.sendBtn.classList.remove('stopping')
+    }
+    if (chat.modeBtn) {
+      var steer = state.busyMode === 'steer'
+      chat.modeBtn.textContent = steer ? T.sendModeSteer : T.sendModeQueue
+      chat.modeBtn.setAttribute('aria-pressed', steer ? 'true' : 'false')
+      chat.modeBtn.setAttribute('aria-label', T.sendMode + ': ' + (steer ? T.sendModeSteer : T.sendModeQueue))
+      chat.modeBtn.title = T.sendModeHint
+      chat.modeBtn.disabled = !chat.running || !readyToSend
     }
     if (chat.queueChip) {
       chat.queueChip.hidden = !chat.queueCount
@@ -4406,6 +4493,15 @@
     attachBtn.appendChild(Icons.paperclipIcon())
     attachBtn.setAttribute('aria-label', T.attach)
     attachBtn.addEventListener('click', function () { openAttachSheet(sessionId) })
+
+    var modeBtn = el('button', 'c-mode')
+    modeBtn.setAttribute('type', 'button')
+    modeBtn.addEventListener('click', function () {
+      state.busyMode = state.busyMode === 'steer' ? 'queue' : 'steer'
+      saveBusyMode(state.busyMode)
+      paintComposer()
+      toast(T.busyEnter + ': ' + (state.busyMode === 'steer' ? T.busyEnterSteer : T.busyEnterQueue))
+    })
 
     var input = el('textarea', 'c-input')
     input.rows = 1
@@ -4575,7 +4671,7 @@
       Rpc.rpc('session.prompt', {
         requestId: Rpc.rpcId(),   // 客户端铸造的消息 id（服务端落在同名 user 消息上）
         sessionId: sessionId,
-        mode: 'queue',
+        mode: chat && chat.running && state.busyMode === 'steer' ? 'steer' : 'queue',
         content: content,
         clientTimeZone: tz,
       }).then(function () {
@@ -4606,7 +4702,8 @@
       paintComposer()
     }
     sendBtn.addEventListener('click', function () {
-      if (chat && chat.running) {
+      if (chat && chat.running && !input.value.trim() && !attachList(sessionId).length) {
+        // 空草稿时按下 = 停止，与官方主按钮一致。
         // 停迟了不会失败（#39-3 维持，已核 0.2.2 宿主）：session.cancel 对已结束的
         // 回合不报错——agent.cancel 在 idle 时是空操作、controller 仍返回 accepted；
         // 只有会话未挂载（session/not-found）或子代理归属才报错。正常竞态无需静默。
@@ -4628,6 +4725,11 @@
     // button is a stop button, so Enter does nothing.
     input.addEventListener('keydown', function (/** @type {any} */ ev) {
       if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return
+      if (chat && chat.running && (ev.metaKey || ev.ctrlKey)) {
+        ev.preventDefault()
+        sendComposerMessage()
+        return
+      }
       // 补全弹层开着时回车=选中当前项，换行/发送都让位（触屏键盘同样生效）。
       if (slashOpen()) {
         ev.preventDefault()
@@ -4643,6 +4745,7 @@
 
     wrap.appendChild(slashPop)
     row.appendChild(attachBtn)
+    row.appendChild(modeBtn)
     row.appendChild(input)
     row.appendChild(sendBtn)
     wrap.appendChild(row)
@@ -4650,6 +4753,7 @@
     app.appendChild(wrap)
     chat.input = input
     chat.sendBtn = sendBtn
+    chat.modeBtn = modeBtn
     chat.attachRow = attachRow
     chat.queueChip = chip
     chat.queueCount = 0
@@ -5711,18 +5815,26 @@
 
   // 【交互层】启动与视口适配
   // ── boot ────────────────────────────────────────────────────
-  // Soft-keyboard fit: keep #app pinned to the VISUAL viewport height so the
-  // composer rides above the keyboard (Chrome also honors the meta's
-  // interactive-widget; this covers engines that don't).
+  // Soft-keyboard fit: the viewport meta uses interactive-widget=resizes-visual,
+  // so the layout viewport (and #app's 100% height) stays put while only the
+  // visual viewport shrinks. Lift the composer to the bottom of the VISIBLE
+  // band instead of shrinking #app (which used to double-shrink the page and
+  // shove the whole conversation upward when the IME opened).
   function fitViewport() {
-    var h = window.visualViewport ? window.visualViewport.height : window.innerHeight
-    /** @type {any} */
-    var app = document.getElementById('app')
-    if (app) app.style.height = Math.round(h) + 'px'
+    var vv = window.visualViewport
+    var composer = document.querySelector('.composer')
+    if (composer) {
+      var layoutH = document.documentElement.clientHeight || window.innerHeight
+      var visibleH = vv && isFinite(vv.height) ? vv.height : layoutH
+      var offsetTop = vv && isFinite(vv.offsetTop) ? vv.offsetTop : 0
+      var lift = Math.max(0, Math.round(layoutH - visibleH - offsetTop))
+      composer.style.bottom = lift ? lift + 'px' : ''
+    }
     positionJump()
   }
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', fitViewport)
+    window.visualViewport.addEventListener('scroll', fitViewport)
   }
   window.addEventListener('resize', fitViewport)
   fitViewport()
